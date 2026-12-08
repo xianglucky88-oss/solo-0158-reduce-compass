@@ -1,0 +1,52 @@
+{
+  "language": "Python 3.11.2",
+  "platform": "Linux",
+  "project_shape": "library",
+  "source_extensions": [
+    ".py"
+  ],
+  "testing": "deferred",
+  "build_command": "python3 -m compileall -q reducecompass example.py",
+  "workflow_checks": [
+    {
+      "workflow_id": "weighted",
+      "command": "python3 -B example.py weighted"
+    },
+    {
+      "workflow_id": "uneven_chunks",
+      "command": "python3 -B example.py uneven_chunks"
+    },
+    {
+      "workflow_id": "doubling",
+      "command": "python3 -B example.py doubling"
+    },
+    {
+      "workflow_id": "non_power_tree",
+      "command": "python3 -B example.py non_power_tree"
+    },
+    {
+      "workflow_id": "disconnected",
+      "command": "python3 -B example.py disconnected"
+    },
+    {
+      "workflow_id": "routed_trace",
+      "command": "python3 -B example.py routed_trace"
+    },
+    {
+      "workflow_id": "load_plan",
+      "command": "python3 -B example.py load_plan"
+    },
+    {
+      "workflow_id": "round_publication",
+      "command": "python3 -B example.py round_publication"
+    },
+    {
+      "workflow_id": "conflicting_retry",
+      "command": "python3 -B example.py conflicting_retry"
+    },
+    {
+      "workflow_id": "rounding_agreement",
+      "command": "python3 -B example.py rounding_agreement"
+    }
+  ]
+}

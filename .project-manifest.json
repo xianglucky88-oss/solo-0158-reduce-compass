@@ -1,0 +1,430 @@
+{
+  "name": "Reduce Compass",
+  "project_shape": "library",
+  "modules": [
+    {
+      "id": "__init__",
+      "responsibility": "公开 API 导出",
+      "paths": [
+        "reducecompass/__init__.py"
+      ]
+    },
+    {
+      "id": "chunks",
+      "responsibility": "实现 Chunk、split_chunks",
+      "paths": [
+        "reducecompass/chunks.py"
+      ]
+    },
+    {
+      "id": "comparison",
+      "responsibility": "实现 Agreement、compare",
+      "paths": [
+        "reducecompass/comparison.py"
+      ]
+    },
+    {
+      "id": "contribution",
+      "responsibility": "实现 Contribution、contribution",
+      "paths": [
+        "reducecompass/contribution.py"
+      ]
+    },
+    {
+      "id": "doubling",
+      "responsibility": "实现 doubling_phases",
+      "paths": [
+        "reducecompass/doubling.py"
+      ]
+    },
+    {
+      "id": "execution",
+      "responsibility": "实现 reduce",
+      "paths": [
+        "reducecompass/execution.py"
+      ]
+    },
+    {
+      "id": "field",
+      "responsibility": "实现 Field",
+      "paths": [
+        "reducecompass/field.py"
+      ]
+    },
+    {
+      "id": "flatten",
+      "responsibility": "实现 flatten、unflatten",
+      "paths": [
+        "reducecompass/flatten.py"
+      ]
+    },
+    {
+      "id": "hot_links",
+      "responsibility": "实现 hot_links",
+      "paths": [
+        "reducecompass/hot_links.py"
+      ]
+    },
+    {
+      "id": "link",
+      "responsibility": "实现 Link",
+      "paths": [
+        "reducecompass/link.py"
+      ]
+    },
+    {
+      "id": "membership",
+      "responsibility": "实现 ordered_contributions",
+      "paths": [
+        "reducecompass/membership.py"
+      ]
+    },
+    {
+      "id": "messages",
+      "responsibility": "实现 Message、Phase",
+      "paths": [
+        "reducecompass/messages.py"
+      ]
+    },
+    {
+      "id": "packet",
+      "responsibility": "实现 Packet",
+      "paths": [
+        "reducecompass/packet.py"
+      ]
+    },
+    {
+      "id": "payloads",
+      "responsibility": "实现 begin_packets、complete_packets",
+      "paths": [
+        "reducecompass/payloads.py"
+      ]
+    },
+    {
+      "id": "plan",
+      "responsibility": "实现 Plan、plan_for",
+      "paths": [
+        "reducecompass/plan.py"
+      ]
+    },
+    {
+      "id": "reference",
+      "responsibility": "实现 reference",
+      "paths": [
+        "reducecompass/reference.py"
+      ]
+    },
+    {
+      "id": "result",
+      "responsibility": "实现 Result",
+      "paths": [
+        "reducecompass/result.py"
+      ]
+    },
+    {
+      "id": "ring",
+      "responsibility": "实现 ring_phases",
+      "paths": [
+        "reducecompass/ring.py"
+      ]
+    },
+    {
+      "id": "rounds",
+      "responsibility": "实现 Rounds",
+      "paths": [
+        "reducecompass/rounds.py"
+      ]
+    },
+    {
+      "id": "routing",
+      "responsibility": "实现 Unreachable、route",
+      "paths": [
+        "reducecompass/routing.py"
+      ]
+    },
+    {
+      "id": "schema",
+      "responsibility": "实现 Schema",
+      "paths": [
+        "reducecompass/schema.py"
+      ]
+    },
+    {
+      "id": "selection",
+      "responsibility": "实现 Estimate、rank_plans",
+      "paths": [
+        "reducecompass/selection.py"
+      ]
+    },
+    {
+      "id": "simulation",
+      "responsibility": "实现 simulate",
+      "paths": [
+        "reducecompass/simulation.py"
+      ]
+    },
+    {
+      "id": "timing",
+      "responsibility": "实现 Transit、schedule_phase",
+      "paths": [
+        "reducecompass/timing.py"
+      ]
+    },
+    {
+      "id": "topology",
+      "responsibility": "实现 Topology",
+      "paths": [
+        "reducecompass/topology.py"
+      ]
+    },
+    {
+      "id": "trace",
+      "responsibility": "实现 PhaseTrace、Trace",
+      "paths": [
+        "reducecompass/trace.py"
+      ]
+    },
+    {
+      "id": "transfer",
+      "responsibility": "实现 transfer_phase",
+      "paths": [
+        "reducecompass/transfer.py"
+      ]
+    },
+    {
+      "id": "tree",
+      "responsibility": "实现 tree_phases",
+      "paths": [
+        "reducecompass/tree.py"
+      ]
+    },
+    {
+      "id": "weights",
+      "responsibility": "实现 scale_contribution、merge_values",
+      "paths": [
+        "reducecompass/weights.py"
+      ]
+    },
+    {
+      "id": "wire",
+      "responsibility": "实现 Wire",
+      "paths": [
+        "reducecompass/wire.py"
+      ]
+    },
+    {
+      "id": "workload",
+      "responsibility": "实现 WorkloadChoice、compare_workloads",
+      "paths": [
+        "reducecompass/workload.py"
+      ]
+    }
+  ],
+  "workflows": [
+    {
+      "id": "weighted",
+      "name": "样本加权梯度",
+      "entry": "reduce, Topology",
+      "module_ids": [
+        "contribution",
+        "weights",
+        "reference",
+        "execution"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "全部 rank 获得相同的样本加权结果"
+      ],
+      "success": "全部 rank 获得相同的样本加权结果",
+      "failure": "无样本贡献不应稀释有效更新",
+      "tension": "求和与除以全局样本数是两个阶段",
+      "verification": "python3 -B example.py weighted"
+    },
+    {
+      "id": "uneven_chunks",
+      "name": "不等分片",
+      "entry": "Schema, reduce, contribution, split_chunks, Field, Topology",
+      "module_ids": [
+        "chunks",
+        "schema",
+        "payloads",
+        "ring"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "余数分片覆盖全部字段并保持元素次序"
+      ],
+      "success": "余数分片覆盖全部字段并保持元素次序",
+      "failure": "分片尺寸不能由固定等分假定",
+      "tension": "小张量的空分片仍影响阶段消息安排",
+      "verification": "python3 -B example.py uneven_chunks"
+    },
+    {
+      "id": "doubling",
+      "name": "顺序加倍",
+      "entry": "reduce, Topology",
+      "module_ids": [
+        "doubling",
+        "messages",
+        "plan",
+        "execution"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "按成对阶段合并并产生完整结果"
+      ],
+      "success": "按成对阶段合并并产生完整结果",
+      "failure": "现有加倍要求 rank 数满足结构约束",
+      "tension": "伙伴集合划分不正确会重复贡献",
+      "verification": "python3 -B example.py doubling"
+    },
+    {
+      "id": "non_power_tree",
+      "name": "树形集合归约",
+      "entry": "reduce, Topology, plan_for",
+      "module_ids": [
+        "tree",
+        "plan",
+        "membership",
+        "execution"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "非二次幂规模可归约并广播"
+      ],
+      "success": "非二次幂规模可归约并广播",
+      "failure": "固定加倍对非支持规模拒绝",
+      "tension": "上行聚合与下行分发的关键链路不同",
+      "verification": "python3 -B example.py non_power_tree"
+    },
+    {
+      "id": "disconnected",
+      "name": "不可达拓扑",
+      "entry": "Topology, rank_plans, reduce, Link",
+      "module_ids": [
+        "topology",
+        "routing",
+        "selection",
+        "plan"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "断路输入返回可定位的计划拒绝"
+      ],
+      "success": "断路输入返回可定位的计划拒绝",
+      "failure": "部分可达不能生成全局结果",
+      "tension": "路由可达与成员齐全互相独立",
+      "verification": "python3 -B example.py disconnected"
+    },
+    {
+      "id": "routed_trace",
+      "name": "链路路由跟踪",
+      "entry": "Topology, simulate, plan_for, hot_links, Link",
+      "module_ids": [
+        "routing",
+        "transfer",
+        "timing",
+        "trace",
+        "hot_links"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "报告消息路由、链路字节和阶段时间"
+      ],
+      "success": "报告消息路由、链路字节和阶段时间",
+      "failure": "共享边上的竞争影响完成时间",
+      "tension": "网络总字节和单链路瓶颈是不同指标",
+      "verification": "python3 -B example.py routed_trace"
+    },
+    {
+      "id": "load_plan",
+      "name": "工作负载计划比较",
+      "entry": "compare_workloads, Topology",
+      "module_ids": [
+        "selection",
+        "workload",
+        "plan",
+        "simulation"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "同一工作量对照多个算法所得成本"
+      ],
+      "success": "同一工作量对照多个算法所得成本",
+      "failure": "冠军依赖尺寸和拓扑",
+      "tension": "时延最小的算法可能使用更高流量",
+      "verification": "python3 -B example.py load_plan"
+    },
+    {
+      "id": "round_publication",
+      "name": "轮次提交与发布",
+      "entry": "Rounds, Topology",
+      "module_ids": [
+        "rounds",
+        "contribution",
+        "membership",
+        "result"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "只有完整的轮次才发布一致结果"
+      ],
+      "success": "只有完整的轮次才发布一致结果",
+      "failure": "少 rank 时拒绝发布",
+      "tension": "完成通信不等于匹配当前版本",
+      "verification": "python3 -B example.py round_publication"
+    },
+    {
+      "id": "conflicting_retry",
+      "name": "消息重试",
+      "entry": "Rounds, contribution, Topology",
+      "module_ids": [
+        "rounds",
+        "contribution",
+        "wire",
+        "membership"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "相同重试幂等且冲突重试被拒绝"
+      ],
+      "success": "相同重试幂等且冲突重试被拒绝",
+      "failure": "冲突输入不能覆盖首次提交",
+      "tension": "幂等身份仍依赖轮次与载荷内容",
+      "verification": "python3 -B example.py conflicting_retry"
+    },
+    {
+      "id": "rounding_agreement",
+      "name": "浮点一致性保护",
+      "entry": "Schema, Rounds, contribution, Field, Topology",
+      "module_ids": [
+        "comparison",
+        "reference",
+        "execution",
+        "rounds"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "误差超容差的归约结果不会发布"
+      ],
+      "success": "误差超容差的归约结果不会发布",
+      "failure": "算法顺序导致浮点结果变化必须能观察",
+      "tension": "允许误差需兼顾字段尺度与消去",
+      "verification": "python3 -B example.py rounding_agreement"
+    }
+  ],
+  "complexity": {
+    "mechanisms": [
+      "求和与除以全局样本数是两个阶段",
+      "小张量的空分片仍影响阶段消息安排",
+      "伙伴集合划分不正确会重复贡献",
+      "上行聚合与下行分发的关键链路不同",
+      "路由可达与成员齐全互相独立",
+      "网络总字节和单链路瓶颈是不同指标",
+      "时延最小的算法可能使用更高流量",
+      "完成通信不等于匹配当前版本",
+      "幂等身份仍依赖轮次与载荷内容",
+      "允许误差需兼顾字段尺度与消去"
+    ]
+  }
+}
