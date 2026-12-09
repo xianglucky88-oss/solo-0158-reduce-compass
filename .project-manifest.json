@@ -10,6 +10,15 @@
       ]
     },
     {
+      "id": "calibration",
+      "responsibility": "区间标签门槛计分、加权单调校准拟合、按端折外概率与定宽联邦统计",
+      "paths": [
+        "reducecompass/calibration.py",
+        "calibration.py",
+        "tests/test_calibration.py"
+      ]
+    },
+    {
       "id": "chunks",
       "responsibility": "实现 Chunk、split_chunks",
       "paths": [
@@ -411,6 +420,29 @@
       "failure": "算法顺序导致浮点结果变化必须能观察",
       "tension": "允许误差需兼顾字段尺度与消去",
       "verification": "python3 -B example.py rounding_agreement"
+    },
+    {
+      "id": "calibration",
+      "name": "区间标签等级校准与折外概率",
+      "entry": "publish_calibration, CalibrationConfig, CalibrationEnd, LabelInterval",
+      "module_ids": [
+        "calibration",
+        "plan",
+        "simulation",
+        "transfer",
+        "packet",
+        "wire"
+      ],
+      "steps": [
+        "把等级区间翻译为可判定门槛上的加权 0/1 投票并累积定宽充分统计量",
+        "按加权平方误差加先验偏差、跨评分档单调约束用加权 PAVA 拟合门槛概率",
+        "全批数据生成部署曲线，按端折排除同折端生成折外概率",
+        "经集合归约引擎交换定宽统计并与同一折划分下的集中拟合逐概率核对后一同发布"
+      ],
+      "success": "联邦部署曲线与折外概率与集中拟合一致，且通信量不随样本数增长",
+      "failure": "不可判定门槛被计分、同折端未整体排除或两份结果不一致",
+      "tension": "区间标签只在可判定门槛计分；固定形状下定宽通信与样本数解耦",
+      "verification": "python3 -B example.py calibration"
     }
   ],
   "complexity": {
@@ -424,7 +456,8 @@
       "时延最小的算法可能使用更高流量",
       "完成通信不等于匹配当前版本",
       "幂等身份仍依赖轮次与载荷内容",
-      "允许误差需兼顾字段尺度与消去"
+      "允许误差需兼顾字段尺度与消去",
+      "区间标签在不可判定门槛上不计分，定宽充分统计量使通信量不随样本数增长"
     ]
   }
 }

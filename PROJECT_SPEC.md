@@ -6,7 +6,7 @@
 
 执行和链路计时均为单进程模拟。数据来自人工构造的 rank 输入，支持环形、递归加倍与树形规约。链路时间以模拟配置为准。
 
-公开入口为 `split_chunks`、`contribution`、`reduce`、`Field`、`hot_links`、`Link`、`plan_for`、`Rounds`、`Schema`、`rank_plans`、`simulate`、`Topology`、`Wire`、`compare_workloads`。
+公开入口为 `split_chunks`、`contribution`、`reduce`、`Field`、`hot_links`、`Link`、`plan_for`、`Rounds`、`Schema`、`rank_plans`、`simulate`、`Topology`、`Wire`、`compare_workloads`，以及校准子系统的 `CalibrationConfig`、`CalibrationEnd`、`CalibrationRecord`、`LabelInterval`、`CalibrationCurve`、`CalibrationResult`、`RecordProbability`、`publish_calibration`、`federated_calibration`、`centralized_calibration`、`compare_calibration_results`、`fit_curve`、`accumulate_summary`、`threshold_decisions`、`assign_score_bins`。
 
 ## 生产工作流
 
@@ -60,9 +60,16 @@
 可通过 `python3 -B example.py rounding_agreement` 执行。误差超容差的归约结果不会发布。
 边界与不变量。算法顺序导致浮点结果变化必须能观察。允许误差需兼顾字段尺度与消去。
 
+### 区间标签等级校准与折外概率
+
+可通过 `python3 -B example.py calibration` 执行。复核标签允许只给等级区间；区间在某门槛上不可判定时该门槛不计分。每个评分档输出完整等级概率，且评分越高、达到同一等级门槛的概率不得越低。
+
+边界与不变量。拟合为加权概率平方误差最小，并对每档每门槛按给定正权重计入与先验概率的平方偏差；跨档单调由加权 PAVA 求精确解。部署曲线基于全批数据。折划分以工作端为单位：某记录的折外拟合排除所有与它同折的端。联邦路径只交换定宽充分统计量（每折每档每门槛的加权质量与正例和，宽度 `2·折数·档数·(等级数-1)`），档、等级、折数、端数固定时通信量不随样本数增长。发布时联邦结果必须与同一折划分下的集中拟合逐概率一致，否则拒绝发布；部署曲线与折外概率作为同一份结果一同生效。规格测试见 `tests/test_calibration.py`。
+
 ## 源码职责
 
 - `reducecompass/__init__.py`。公开 API 导出。
+- `reducecompass/calibration.py`。实现 `LabelInterval`、`CalibrationRecord`、`CalibrationEnd`、`CalibrationConfig`、`Summary`、`threshold_decisions`、`accumulate_summary`、`fit_curve`（加权 PAVA）、`publish_calibration`、`federated_calibration`、`centralized_calibration`、`compare_calibration_results`、`assign_score_bins` 与定宽通信记账。
 - `reducecompass/chunks.py`。实现 Chunk、split_chunks。
 - `reducecompass/comparison.py`。实现 Agreement、compare。
 - `reducecompass/contribution.py`。实现 Contribution、contribution。
@@ -97,3 +104,4 @@
 ## 验证边界
 
 编译检查和十条生产工作流基于公开 API。工作流内的有限输入和断言用于本地复现。
+校准子系统另有 39 条标准库 `unittest` 规格检查（`python3 -B -m unittest discover -s tests`），覆盖区间遮蔽、手算 PAVA 数值、先验权重形状、按端折排除、联邦/集中一致、三种规约算法与通信量不随样本数增长。
