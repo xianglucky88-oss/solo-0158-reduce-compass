@@ -29,7 +29,10 @@ python3 -B example.py weighted
 | `round_publication` | 轮次提交与发布 | 只有完整的轮次才发布一致结果 |
 | `conflicting_retry` | 消息重试 | 相同重试幂等且冲突重试被拒绝 |
 | `rounding_agreement` | 浮点一致性保护 | 误差超容差的归约结果不会发布 |
+| `sparsemax` | 跨端类别分数的 Sparsemax 轮次 | 分片分数补全后发布等权损失与按样本/类别路由的梯度；换序换端与集中训练一致；单条消息宽度不随类别数增长 |
 
 执行和链路计时均为单进程模拟。数据来自人工构造的 rank 输入，支持环形、递归加倍与树形规约。链路时间以模拟配置为准。
+
+`sparsemax` 工作流对应 `reducecompass.sparsemax`：调用方指定本轮有效样本与标签，以及各工作端拥有的全局类别分片；各端原始分数留在本端，跨端消息只携带每样本固定数量的标量摘要（阈值探针、计数/求和、平方质量与标签项）。协调端通过二分与支撑集精化得到全局 Sparsemax 阈值后，各端用本地分数计算属于自己类别的概率与梯度，结果按原样本 id 和全局类别 id 交回。`python3 -B example.py sparsemax`（别名 `sparsemax_sharded`、`sharded_sparsemax`、`sparsemax_round`）运行完整断言。
 
 模块职责与接口见 [PROJECT_SPEC.md](PROJECT_SPEC.md)。

@@ -3,8 +3,22 @@ from math import isclose
 import json
 import sys
 
-from reducecompass import (Field, Link, Rounds, Schema, Topology, compare_workloads, contribution,
-                           hot_links, plan_for, rank_plans, reduce, simulate, split_chunks)
+from reducecompass import (Field, Link, Rounds, Schema, SparsemaxRound, Topology,
+                           centralized_sparsemax, compare_workloads, contribution,
+                           hot_links, plan_for, rank_plans, reduce, run_sparsemax_round,
+                           shard_scores, simulate, split_chunks)
+
+
+SPARSE_WORKFLOW_ALIASES = {
+    'sparsemax_sharded': 'sparsemax',
+    'sharded_sparsemax': 'sparsemax',
+    'sparsemax_round': 'sparsemax',
+    'sharded_sparsemax_round': 'sparsemax',
+    'sparsemax_loss': 'sparsemax',
+    'sparse': 'sparsemax',
+    'sharded': 'sparsemax',
+    'distributed_sparsemax': 'sparsemax',
+}
 
 
 def fixture(ranks=4, width=5, revision=4):
@@ -131,9 +145,181 @@ def rounding_agreement():
     return result.agreement.max_absolute_error
 
 
+def sparsemax():
+    """Sharded class scores across workers: complete-batch gate, routed gradients."""
+    sample_ids = (101, 202, 303, 404, 505)
+    labels_by_id = {101: 2, 202: 0, 303: 5, 404: 1, 505: 3}
+    labels = tuple(labels_by_id[sample_id] for sample_id in sample_ids)
+    # Three workers own an uneven partition of the six global classes.
+    shards = ((0, 1), (2,), (3, 4, 5))
+    rows = (
+        (1.0, 2.0, 5.0, 0.0, -1.0, 3.0),    # label 2 is the clear winner
+        (4.0, 3.0, 3.0, 1.0, 0.0, -2.0),    # tie on classes 1 and 2
+        (0.5, -0.5, 1.0, 2.0, 2.0, 0.2),    # label 5 sits outside the support
+        (2.0, 2.5, 1.5, 0.0, -1.0, 0.5),
+        (-1.0, 0.0, 0.5, 3.0, 2.5, 2.5),    # tie on classes 4 and 5
+    )
+    oracle = centralized_sparsemax(rows, labels)
+
+    rounds = SparsemaxRound(sample_ids, labels_by_id, shards)
+    for worker, classes in enumerate(shards):
+        rounds.submit(worker, [[row[class_id] for class_id in classes] for row in rows])
+    result = rounds.publish()
+    assert rounds.latest is result and rounds.revision == 1 and result.revision == 0
+
+    # Equal-weight mean loss and every routed gradient match centralized training.
+    assert isclose(result.loss, oracle.loss, abs_tol=1e-12, rel_tol=1e-12)
+    assert isclose(result.squared_loss, oracle.squared_loss, abs_tol=1e-12)
+    assert isclose(result.fy_loss, oracle.fy_loss, abs_tol=1e-10)
+    assert isclose(result.paper_loss, oracle.paper_loss, abs_tol=1e-10)
+    assert all(isclose(got, expected, abs_tol=1e-12)
+               for got, expected in zip(result.per_sample_loss, oracle.per_sample_loss))
+    global_gradients = result.global_gradients()
+    max_gradient_error = max(abs(got - expected)
+                             for got_row, expected_row in zip(global_gradients, oracle.gradients)
+                             for got, expected in zip(got_row, expected_row))
+    assert max_gradient_error < 1e-10
+    # Routing keeps the original sample id and global class id on every endpoint.
+    for i, sample_id in enumerate(sample_ids):
+        for worker, classes in enumerate(shards):
+            for position, class_id in enumerate(classes):
+                routed = result.gradients.at(worker, sample_id, class_id)
+                assert isclose(routed, oracle.gradients[i][class_id], abs_tol=1e-12)
+                assert isclose(result.gradients.for_worker(worker)[i][position],
+                               oracle.gradients[i][class_id], abs_tol=1e-12)
+
+    # One-shot functional entry with the shard_scores helper agrees as well.
+    one_shot = run_sparsemax_round(sample_ids, labels, shards, shard_scores(rows, shards))
+    assert isclose(one_shot.loss, oracle.loss, abs_tol=1e-12)
+    assert max(abs(a - b) for a, b in zip(one_shot.global_gradients(), oracle.gradients)
+               for a, b in zip(a, b)) < 1e-10
+
+    # Class reordering plus a different worker assignment must be identical once
+    # gradients are mapped back to the original class identities.
+    perm = (4, 0, 5, 1, 3, 2)  # new class id k == original class perm[k]
+    inverse = [0] * len(perm)
+    for new_id, old_id in enumerate(perm):
+        inverse[old_id] = new_id
+    reordered_rows = tuple(tuple(row[old] for old in perm) for row in rows)
+    reordered_labels = tuple(inverse[label] for label in labels)
+    reassigned_shards = ((0, 1), (2,), (3, 4), (5,))  # W=4, different cut
+    reordered = SparsemaxRound(tuple(range(len(sample_ids))), reordered_labels, reassigned_shards)
+    for worker, classes in enumerate(reassigned_shards):
+        reordered.submit(worker, [[row[c] for c in classes] for row in reordered_rows])
+    reordered_result = reordered.publish()
+    permutation_error = 0.0
+    for i in range(len(sample_ids)):
+        remapped = [0.0] * len(perm)
+        new_global = reordered_result.global_gradients()[i]
+        for new_id, old_id in enumerate(perm):
+            remapped[old_id] = new_global[new_id]
+        permutation_error = max(permutation_error,
+                                max(abs(a - b) for a, b in zip(remapped, oracle.gradients[i])))
+    assert permutation_error < 1e-10
+    assert isclose(reordered_result.loss, oracle.loss, abs_tol=1e-10)
+
+    # Reassignment without reordering, including a two-worker uneven cut.
+    two_worker_shards = ((0, 1, 2), (3, 4, 5))
+    reassigned = run_sparsemax_round(tuple(range(len(rows))), labels, two_worker_shards,
+                                     shard_scores(rows, two_worker_shards))
+    assert max(abs(a - b) for a, b in zip(reassigned.global_gradients(), oracle.gradients)
+               for a, b in zip(a, b)) < 1e-10
+
+    # Completeness gate: a missing worker refuses to publish and leaves no result.
+    incomplete = SparsemaxRound(sample_ids, labels_by_id, shards)
+    incomplete.submit(0, [[row[c] for c in shards[0]] for row in rows])
+    incomplete.submit(1, [[row[c] for c in shards[1]] for row in rows])
+    assert incomplete.missing == (2,) and incomplete.latest is None
+    try:
+        incomplete.publish()
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('incomplete Sparsemax round was published')
+    assert incomplete.latest is None
+
+    # Invalid width, non-finite values, partition gaps and conflicts are rejected.
+    bad_width = SparsemaxRound(sample_ids, labels_by_id, shards)
+    try:
+        bad_width.submit(0, [[row[c] for c in shards[0]] + [0.0] for row in rows])
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('wrong shard width accepted')
+    try:
+        SparsemaxRound(sample_ids, labels_by_id, ((0, 1), (2,), (4, 5)))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('class partition with a gap accepted')
+    try:
+        SparsemaxRound(sample_ids, labels_by_id, ((0, 1), (1, 2), (3, 4, 5)))
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('duplicate class ownership accepted')
+    conflict = SparsemaxRound(sample_ids, labels_by_id, shards)
+    conflict.submit(0, [[row[c] for c in shards[0]] for row in rows])
+    conflicting_rows = [list(row) for row in
+                        [[row[c] for c in shards[0]] for row in rows]]
+    conflicting_rows[0][0] += 1.0
+    try:
+        conflict.submit(0, conflicting_rows)
+    except ValueError:
+        pass
+    else:
+        raise AssertionError('conflicting score shard replaced the first submission')
+
+    # Message-size invariant: fixed N and W, growing K leaves the largest
+    # single cross-worker payload width (and total byte count) unchanged.
+    fixed_samples, fixed_workers = 4, 4
+    width_profile = {}
+    byte_profile = {}
+    for class_count in (8, 64, 256, 1024):
+        wide_shards = tuple(tuple(range(w * class_count // fixed_workers,
+                                        (w + 1) * class_count // fixed_workers))
+                            for w in range(fixed_workers))
+        wide_labels = tuple(i % class_count for i in range(fixed_samples))
+        wide_rows = [[(i * 13 + c * 7) % 17 - 8 + 0.07 * ((c * 3) % 5)
+                      for c in range(class_count)] for i in range(fixed_samples)]
+        scaled = SparsemaxRound(tuple(range(fixed_samples)), wide_labels, wide_shards,
+                                bisect_iterations=40, refine_iterations=3)
+        for worker, classes in enumerate(wide_shards):
+            scaled.submit(worker, [[row[c] for c in classes] for row in wide_rows])
+        scaled_result = scaled.publish()
+        width_profile[class_count] = scaled_result.trace.max_width
+        byte_profile[class_count] = scaled_result.trace.total_bytes
+        assert all(message.width <= 5 * fixed_samples for message in scaled_result.trace.messages)
+    assert set(width_profile.values()) == {5 * fixed_samples}
+    assert len(set(byte_profile.values())) == 1
+
+    return {
+        'samples': len(sample_ids),
+        'classes': len(rows[0]),
+        'workers': len(shards),
+        'loss': result.loss,
+        'max_gradient_error': max_gradient_error,
+        'per_sample_loss': list(result.per_sample_loss),
+        'reordered_max_error': permutation_error,
+        'two_worker_max_error': max(
+            abs(a - b) for a, b in zip(reassigned.global_gradients(), oracle.gradients)
+            for a, b in zip(a, b)),
+        'message_max_width_by_classes': width_profile,
+        'message_bytes_by_classes': byte_profile,
+        'messages': len(result.trace.messages),
+    }
+
+
 WORKFLOWS = {work.__name__: work for work in (weighted, uneven_chunks, doubling, non_power_tree,
-    disconnected, routed_trace, load_plan, round_publication, conflicting_retry, rounding_agreement)}
+    disconnected, routed_trace, load_plan, round_publication, conflicting_retry, rounding_agreement,
+    sparsemax)}
 
 if __name__ == '__main__':
-    selected = sys.argv[1:] or WORKFLOWS
-    print(json.dumps({name: WORKFLOWS[name]() for name in selected}, allow_nan=False))
+    requested = sys.argv[1:] or list(WORKFLOWS)
+    report = {}
+    for name in requested:
+        canonical = SPARSE_WORKFLOW_ALIASES.get(name, name)
+        if canonical not in WORKFLOWS:
+            raise SystemExit(f'unknown workflow: {name}')
+        report[name] = WORKFLOWS[canonical]()
+    print(json.dumps(report, allow_nan=False))

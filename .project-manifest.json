@@ -164,6 +164,20 @@
       ]
     },
     {
+      "id": "sparse_round",
+      "responsibility": "sparsemax 公开 API 的兼容再导出入口",
+      "paths": [
+        "reducecompass/sparse_round.py"
+      ]
+    },
+    {
+      "id": "sparsemax",
+      "responsibility": "实现 sparsemax、SparsemaxRound、SparsemaxResult、SparsemaxTrace、ScoreShard、centralized_sparsemax 与跨端标量摘要协议",
+      "paths": [
+        "reducecompass/sparsemax.py"
+      ]
+    },
+    {
       "id": "timing",
       "responsibility": "实现 Transit、schedule_phase",
       "paths": [
@@ -411,6 +425,24 @@
       "failure": "算法顺序导致浮点结果变化必须能观察",
       "tension": "允许误差需兼顾字段尺度与消去",
       "verification": "python3 -B example.py rounding_agreement"
+    },
+    {
+      "id": "sparsemax",
+      "name": "跨端类别分数的 Sparsemax 轮次",
+      "entry": "SparsemaxRound, centralized_sparsemax, run_sparsemax_round, shard_scores, SparsemaxTrace",
+      "module_ids": [
+        "sparsemax",
+        "sparse_round",
+        "wire"
+      ],
+      "steps": [
+        "调用方指定有效样本、标签与各端类别分片并校验完整批次",
+        "跨端只交换每样本固定数量标量，发布等权 Sparsemax 损失与按样本类别路由的梯度"
+      ],
+      "success": "换序或换端后与集中训练一致，单条跨端消息宽度不随类别数增长",
+      "failure": "分数与标签未组成完整有效批次时拒绝发布",
+      "tension": "原始分数留在本端而阈值与梯度必须全局一致；消息大小与类别数解耦",
+      "verification": "python3 -B example.py sparsemax"
     }
   ],
   "complexity": {
@@ -424,7 +456,8 @@
       "时延最小的算法可能使用更高流量",
       "完成通信不等于匹配当前版本",
       "幂等身份仍依赖轮次与载荷内容",
-      "允许误差需兼顾字段尺度与消去"
+      "允许误差需兼顾字段尺度与消去",
+      "类别分数跨端分片时，跨端消息只携带每样本常数个标量，消息宽度与类别数解耦"
     ]
   }
 }

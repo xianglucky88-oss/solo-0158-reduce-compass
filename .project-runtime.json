@@ -47,6 +47,10 @@
     {
       "workflow_id": "rounding_agreement",
       "command": "python3 -B example.py rounding_agreement"
+    },
+    {
+      "workflow_id": "sparsemax",
+      "command": "python3 -B example.py sparsemax"
     }
   ]
 }
