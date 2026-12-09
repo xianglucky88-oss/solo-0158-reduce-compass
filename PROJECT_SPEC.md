@@ -6,7 +6,7 @@
 
 执行和链路计时均为单进程模拟。数据来自人工构造的 rank 输入，支持环形、递归加倍与树形规约。链路时间以模拟配置为准。
 
-公开入口为 `split_chunks`、`contribution`、`reduce`、`Field`、`hot_links`、`Link`、`plan_for`、`Rounds`、`Schema`、`rank_plans`、`simulate`、`Topology`、`Wire`、`compare_workloads`。
+公开入口为 `split_chunks`、`contribution`、`reduce`、`Field`、`hot_links`、`Link`、`plan_for`、`Rounds`、`Schema`、`rank_plans`、`simulate`、`Topology`、`Wire`、`compare_workloads`、`Codebook`、`CodebookEndpoint`、`codebook_round`、`encode_rows`、`nearest_code`、`update_codebook`。
 
 ## 生产工作流
 
@@ -60,10 +60,16 @@
 可通过 `python3 -B example.py rounding_agreement` 执行。误差超容差的归约结果不会发布。
 边界与不变量。算法顺序导致浮点结果变化必须能观察。允许误差需兼顾字段尺度与消去。
 
+### 分布式码本拟合与同轮量化
+
+可通过 `python3 -B example.py codebook` 执行（别名 `codebook_fit`、`distributed_codebook`、`quantization`）。各端嵌入按同一份新码本量化，全部端点得到一致的新码本、逐行编码与全批带权平均平方重建误差。
+边界与不变量。新码字只代表初始码本归到该编号的样本，取值为该组的带权质心；无有效样本权重的码字沿用旧值；等距时以较小码字编号为准。拟合分组用初始码本，发布的逐行编码必须对新码本重新取最近码字，误差与新码本一致并同轮生效。嵌入和逐行编码留在所属端，仅交换 `K*(D+1)` 个充分统计量与一个误差标量；码本规模和参与端数固定时通信量不随样本数增长。
+
 ## 源码职责
 
 - `reducecompass/__init__.py`。公开 API 导出。
 - `reducecompass/chunks.py`。实现 Chunk、split_chunks。
+- `reducecompass/codebook.py`。实现 Codebook、CodebookEndpoint、CodebookRoundResult、CodebookTraffic、CodebookRound、nearest_code、encode_rows、update_codebook、codebook_round。
 - `reducecompass/comparison.py`。实现 Agreement、compare。
 - `reducecompass/contribution.py`。实现 Contribution、contribution。
 - `reducecompass/doubling.py`。实现 doubling_phases。
@@ -96,4 +102,4 @@
 
 ## 验证边界
 
-编译检查和十条生产工作流基于公开 API。工作流内的有限输入和断言用于本地复现。
+编译检查和十一条生产工作流基于公开 API。工作流内的有限输入和断言用于本地复现；`tests/test_codebook_round.py` 以标准库 unittest 覆盖码本拟合的全部边界不变量。

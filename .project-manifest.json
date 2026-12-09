@@ -17,6 +17,13 @@
       ]
     },
     {
+      "id": "codebook",
+      "responsibility": "实现 Codebook、CodebookEndpoint、CodebookRoundResult、CodebookTraffic、CodebookRound、nearest_code、encode_rows、update_codebook、codebook_round",
+      "paths": [
+        "reducecompass/codebook.py"
+      ]
+    },
+    {
       "id": "comparison",
       "responsibility": "实现 Agreement、compare",
       "paths": [
@@ -411,6 +418,28 @@
       "failure": "算法顺序导致浮点结果变化必须能观察",
       "tension": "允许误差需兼顾字段尺度与消去",
       "verification": "python3 -B example.py rounding_agreement"
+    },
+    {
+      "id": "codebook",
+      "name": "分布式码本拟合与同轮量化",
+      "entry": "codebook_round, Codebook, CodebookEndpoint, encode_rows, nearest_code, update_codebook",
+      "module_ids": [
+        "codebook",
+        "plan",
+        "simulation",
+        "transfer",
+        "wire",
+        "comparison"
+      ],
+      "steps": [
+        "各端按初始码本做等距取小的最近码字分配并累加 K*(D+1) 个带权充分统计量",
+        "归约得到全局权重与加权和，空权重码字沿用旧值，生成同一新码本",
+        "各端按新码本重新编码并归约全批带权平均平方重建误差，与码本同轮发布"
+      ],
+      "success": "全部端点获得一致新码本、新码本编码与全批带权 MSE，且通信量不随样本数增长",
+      "failure": "无有效样本权重的码字必须沿用旧值，等距必须取较小码字编号",
+      "tension": "拟合分组属于初始码本，生效编码与误差必须属于新码本",
+      "verification": "python3 -B example.py codebook"
     }
   ],
   "complexity": {
@@ -424,7 +453,11 @@
       "时延最小的算法可能使用更高流量",
       "完成通信不等于匹配当前版本",
       "幂等身份仍依赖轮次与载荷内容",
-      "允许误差需兼顾字段尺度与消去"
+      "允许误差需兼顾字段尺度与消去",
+      "码本更新的分组由初始码本决定，空权重码字沿用旧值",
+      "等距平局以较小码字编号为准",
+      "新码本、新编码与全批带权误差必须同轮一致生效",
+      "固定码本规模与端数时通信量是 O(KD+P)，不随样本数增长"
     ]
   }
 }

@@ -3,8 +3,10 @@ from math import isclose
 import json
 import sys
 
-from reducecompass import (Field, Link, Rounds, Schema, Topology, compare_workloads, contribution,
-                           hot_links, plan_for, rank_plans, reduce, simulate, split_chunks)
+from reducecompass import (CodebookEndpoint, Topology, Field, Link, Rounds, Schema,
+                           codebook_round, compare_workloads, contribution, encode_rows,
+                           hot_links, nearest_code, plan_for, rank_plans, reduce, simulate,
+                           split_chunks)
 
 
 def fixture(ranks=4, width=5, revision=4):
@@ -131,9 +133,100 @@ def rounding_agreement():
     return result.agreement.max_absolute_error
 
 
+def codebook():
+    """Distributed weighted codebook fit; one new book and same-round codes."""
+    initial = [(0.0, 0.0), (10.0, 0.0), (0.0, 10.0), (100.0, 100.0)]
+    endpoints = [
+        CodebookEndpoint(0, [(1.0, 0.0), (0.0, 1.0), (10.0, 0.0), (5.0, 5.0)],
+                         [2.0, 3.0, 1.0, 0.0]),
+        CodebookEndpoint(1, [(0.0, 10.0), (1.0, 1.0), (2.0, 0.0), (100.0, 100.0)],
+                         [4.0, 1.0, 2.0, 0.0]),
+    ]
+    result = codebook_round(initial, endpoints, revision=4, topology=Topology.mesh(2))
+
+    # Group 0 is the weighted centroid of the rows the INITIAL book sent to 0;
+    # word 3 only receives a zero-weight row and therefore keeps its old value.
+    assert all(isclose(a, b, abs_tol=1e-12)
+               for got, expected in zip(result.codebook, [(7 / 8, 4 / 8), (10, 0), (0, 10), (100, 100)])
+               for a, b in zip(got, expected))
+    assert result.initial_codes == ((0, 0, 1, 0), (2, 0, 0, 3))
+    # The three-way equidistant row (5, 5) goes to the smaller index 0.
+    assert nearest_code((5.0, 5.0), [(100.0, 100.0), (10.0, 0.0), (0.0, 10.0)]) == 1
+    # Every endpoint's published codes are nearest encoding against the NEW book.
+    assert all(result.codes[p] == encode_rows(shard.embeddings, result.codebook)
+               for p, shard in enumerate(endpoints))
+    # Full-batch weighted mean squared error is consistent with the new book.
+    expected_mse = 6.875 / 13
+    assert isclose(result.mean_squared_error, expected_mse, abs_tol=1e-12)
+    assert result.agreement.within_tolerance
+
+    # Fixed K=4, D=2, P=2: multiplying the sample count must not move traffic.
+    def scaled(repeats):
+        large = [
+            CodebookEndpoint(0, endpoints[0].embeddings * repeats, endpoints[0].weights * repeats),
+            CodebookEndpoint(1, endpoints[1].embeddings * repeats, endpoints[1].weights * repeats),
+        ]
+        return codebook_round(initial, large, topology=Topology.mesh(2))
+
+    small, large = result, scaled(16)
+    assert small.traffic.stat_width == 4 * (2 + 1) == 12
+    assert large.sample_count == small.sample_count * 16
+    assert large.bytes_on_links == small.bytes_on_links
+    assert large.ticks == small.ticks
+    # The enlarged batch refits to the same weighted centroids.
+    assert all(isclose(a, b, abs_tol=1e-12)
+               for left, right in zip(small.codebook, large.codebook) for a, b in zip(left, right))
+
+    return {
+        'revision': result.revision,
+        'endpoint_count': result.ranks,
+        'sample_count': result.sample_count,
+        'initial_codebook': [list(word) for word in result.initial_codebook],
+        'codebook': [list(word) for word in result.codebook],
+        'initial_codes': [list(codes) for codes in result.initial_codes],
+        'codes': [list(codes) for codes in result.codes],
+        'group_weights': list(result.group_weights),
+        'mean_squared_error': result.mean_squared_error,
+        'fit_mean_squared_error': result.fit_mean_squared_error,
+        'total_weight': result.total_weight,
+        'tie_choice_smaller_index': nearest_code((5.0, 5.0),
+                                                 [(100.0, 100.0), (10.0, 0.0), (0.0, 10.0)]),
+        'traffic': {
+            'algorithm': result.algorithm,
+            'stat_width': result.traffic.stat_width,
+            'codebook_entries': result.traffic.codebook_entries,
+            'messages': result.traffic.message_count,
+            'bytes_on_links': result.bytes_on_links,
+            'ticks': result.ticks,
+        },
+        'scale_invariance': {
+            'samples_small': small.sample_count,
+            'samples_large': large.sample_count,
+            'bytes_small': small.bytes_on_links,
+            'bytes_large': large.bytes_on_links,
+            'bytes_equal': large.bytes_on_links == small.bytes_on_links,
+            'ticks_equal': large.ticks == small.ticks,
+        },
+    }
+
+
 WORKFLOWS = {work.__name__: work for work in (weighted, uneven_chunks, doubling, non_power_tree,
-    disconnected, routed_trace, load_plan, round_publication, conflicting_retry, rounding_agreement)}
+    disconnected, routed_trace, load_plan, round_publication, conflicting_retry, rounding_agreement,
+    codebook)}
+
+WORKFLOW_ALIASES = {
+    'codebook_fit': codebook,
+    'distributed_codebook': codebook,
+    'codebook_update': codebook,
+    'quantization': codebook,
+    'quantize': codebook,
+}
 
 if __name__ == '__main__':
     selected = sys.argv[1:] or WORKFLOWS
-    print(json.dumps({name: WORKFLOWS[name]() for name in selected}, allow_nan=False))
+
+    def resolve(name):
+        return WORKFLOW_ALIASES.get(name) or WORKFLOWS[name]
+
+    names = [resolve(name) for name in selected]
+    print(json.dumps({name: work() for name, work in zip(selected, names)}, allow_nan=False))
