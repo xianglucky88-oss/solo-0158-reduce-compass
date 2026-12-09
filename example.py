@@ -1,10 +1,15 @@
 """Collective communication variants on deterministic local inputs."""
-from math import isclose
-import json
+import os
 import sys
 
-from reducecompass import (Field, Link, Rounds, Schema, Topology, compare_workloads, contribution,
-                           hot_links, plan_for, rank_plans, reduce, simulate, split_chunks)
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+from math import isclose, sin, cos
+import json
+
+from reducecompass import (CtcRound, Recording, Segment, Field, Link, Rounds, Schema, Topology,
+                           compare_workloads, contribution, ctc_loss_and_grad, hot_links, plan_for,
+                           rank_plans, reduce, run_ctc_batch, simulate, split_chunks)
 
 
 def fixture(ranks=4, width=5, revision=4):
@@ -131,9 +136,141 @@ def rounding_agreement():
     return result.agreement.max_absolute_error
 
 
+def _demo_scores(seed, frames, classes):
+    """Deterministic raw (pre-softmax) class scores for the CTC demo."""
+    return [[round(1.2 * sin((t + 1) * (c + 1) * 0.7 + seed)
+                   + 0.6 * cos((t + 2) * (c + 2) * 0.31 + seed * 2), 6)
+             for c in range(classes)] for t in range(frames)]
+
+
+def ctc_segmented():
+    """Sharded whole-sentence CTC: any boundaries/ownership/order match full CTC."""
+    classes = 5
+    specs = [
+        Recording('recording-0', (1, 2, 3), 10, classes=classes),
+        Recording('recording-1', (2, 1, 4), 8, classes=classes),
+    ]
+    raw = {spec.id: _demo_scores(3 + index, spec.frames, classes) for index, spec in enumerate(specs)}
+    reference = {spec.id: ctc_loss_and_grad(raw[spec.id], spec.transcript, spec.blank) for spec in specs}
+    expected_loss = sum(item.loss for item in reference.values()) / len(specs)
+
+    layouts = [
+        [('recording-0', 'worker-A', 0, 4), ('recording-0', 'worker-B', 4, 10),
+         ('recording-1', 'worker-B', 0, 3), ('recording-1', 'worker-C', 3, 8)],
+        [('recording-0', 'worker-C', 0, 2), ('recording-0', 'worker-A', 2, 7),
+         ('recording-0', 'worker-B', 7, 10), ('recording-1', 'worker-A', 0, 8)],
+        [('recording-0', 'worker-B', 0, 10),
+         ('recording-1', 'worker-C', 0, 4), ('recording-1', 'worker-A', 4, 8)],
+    ]
+    arrival_orders = [(3, 0, 2, 1), (2, 0, 3, 1), (1, 2, 0)]
+    summary = None
+    worst_loss_error = 0.0
+    worst_grad_error = 0.0
+    for layout, order in zip(layouts, arrival_orders):
+        round_ = CtcRound(specs)
+        segments = [Segment(rid, worker, start, end, raw[rid][start:end])
+                    for rid, worker, start, end in layout]
+        for index in order:  # submissions arrive in a different order each time
+            round_.submit(segments[index])
+        publication = round_.publish()
+        assert round_.latest is publication and round_.revision == 1
+        assert isclose(publication.loss, expected_loss, rel_tol=1e-12, abs_tol=1e-12)
+        for spec in specs:
+            rid = spec.id
+            worst_loss_error = max(worst_loss_error, abs(publication.recording_losses[rid] - reference[rid].loss))
+            for frame in range(spec.frames):
+                for c in range(classes):
+                    worst_grad_error = max(
+                        worst_grad_error,
+                        abs(publication.recording_gradients[rid][frame][c] - reference[rid].gradients[frame][c]))
+        assert worst_grad_error < 1e-10
+        if summary is None:
+            summary = publication.communication_summary()
+            first = publication
+
+    # Traffic invariance: same transcripts/workers/segment count, 10x frames.
+    def traffic_for(frames):
+        scaled_specs = [Recording('recording-0', (1, 2, 3), frames, classes=classes),
+                        Recording('recording-1', (2, 1, 4), frames, classes=classes)]
+        scores = {spec.id: _demo_scores(9, frames, classes) for spec in scaled_specs}
+        mid = frames // 2
+        segments = [
+            Segment('recording-0', 'worker-A', 0, mid, scores['recording-0'][:mid]),
+            Segment('recording-0', 'worker-B', mid, frames, scores['recording-0'][mid:]),
+            Segment('recording-1', 'worker-B', 0, mid, scores['recording-1'][:mid]),
+            Segment('recording-1', 'worker-C', mid, frames, scores['recording-1'][mid:]),
+        ]
+        publication = run_ctc_batch(scaled_specs, segments)
+        return publication.communication_summary()['wire_bytes'], publication.trace.payload_floats
+
+    bytes_small, floats_small = traffic_for(10)
+    bytes_large, floats_large = traffic_for(100)
+    assert bytes_small == bytes_large and floats_small == floats_large
+    raw_score_bytes_at_100_frames = 2 * 100 * classes * 8
+    assert bytes_large < raw_score_bytes_at_100_frames  # traffic does not scale with frames
+
+    # A round missing a frame range must not publish.
+    broken = CtcRound([Recording('broken', (1, 2), 6, classes=classes)])
+    broken_scores = _demo_scores(21, 6, classes)
+    broken.submit(Segment('broken', 'worker-A', 0, 4, broken_scores[:4]))
+    try:
+        broken.publish()
+    except ValueError as error:
+        assert 'missing_tail' in str(error)
+        assert broken.latest is None and broken.missing == ('broken',)
+    else:
+        raise AssertionError('incomplete CTC round was published')
+
+    return {
+        'batch_loss': first.loss,
+        'reference_batch_loss': expected_loss,
+        'max_loss_error': worst_loss_error,
+        'max_gradient_error': worst_grad_error,
+        'boundary_layouts_checked': len(layouts),
+        'messages': first.message_count,
+        'wire_bytes': first.communication_bytes,
+        'payload_floats': first.trace.payload_floats,
+        'boundary_widths': summary['boundary_widths'],
+        'traffic_bytes_T10': bytes_small,
+        'traffic_bytes_T100': bytes_large,
+        'traffic_flat_across_frames': bytes_small == bytes_large,
+        'worker_frame_keys': {
+            worker: sorted('%s#%d' % (rid, frame) for rid, frame in bundle)
+            for worker, bundle in first.gradients.items()
+        },
+    }
+
+
 WORKFLOWS = {work.__name__: work for work in (weighted, uneven_chunks, doubling, non_power_tree,
-    disconnected, routed_trace, load_plan, round_publication, conflicting_retry, rounding_agreement)}
+    disconnected, routed_trace, load_plan, round_publication, conflicting_retry, rounding_agreement,
+    ctc_segmented)}
+
+WORKFLOW_ALIASES = {
+    'ctc': 'ctc_segmented',
+    'ctc_loss': 'ctc_segmented',
+    'ctc_segment': 'ctc_segmented',
+    'ctc_segments': 'ctc_segmented',
+    'ctc_shard': 'ctc_segmented',
+    'ctc_sharding': 'ctc_segmented',
+    'ctc_round': 'ctc_segmented',
+    'segmented_ctc': 'ctc_segmented',
+    'segmented_ctc_loss': 'ctc_segmented',
+    'segment_ctc': 'ctc_segmented',
+    'sharded_ctc': 'ctc_segmented',
+    'distributed_ctc': 'ctc_segmented',
+    'distributed_ctc_loss': 'ctc_segmented',
+    'frame_segments': 'ctc_segmented',
+    'whole_sentence_ctc': 'ctc_segmented',
+}
 
 if __name__ == '__main__':
-    selected = sys.argv[1:] or WORKFLOWS
-    print(json.dumps({name: WORKFLOWS[name]() for name in selected}, allow_nan=False))
+    requested = sys.argv[1:] or list(WORKFLOWS)
+    output = {}
+    for name in requested:
+        canonical = WORKFLOW_ALIASES.get(name, name)
+        if canonical not in WORKFLOWS:
+            raise SystemExit(
+                "unknown workflow %r; available: %s; ctc aliases: %s"
+                % (name, ", ".join(WORKFLOWS), ", ".join(sorted(WORKFLOW_ALIASES))))
+        output[name] = WORKFLOWS[canonical]()
+    print(json.dumps(output, allow_nan=False))

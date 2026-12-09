@@ -6,7 +6,7 @@
 
 执行和链路计时均为单进程模拟。数据来自人工构造的 rank 输入，支持环形、递归加倍与树形规约。链路时间以模拟配置为准。
 
-公开入口为 `split_chunks`、`contribution`、`reduce`、`Field`、`hot_links`、`Link`、`plan_for`、`Rounds`、`Schema`、`rank_plans`、`simulate`、`Topology`、`Wire`、`compare_workloads`。
+公开入口为 `split_chunks`、`contribution`、`reduce`、`Field`、`hot_links`、`Link`、`plan_for`、`Rounds`、`Schema`、`rank_plans`、`simulate`、`Topology`、`Wire`、`compare_workloads`，以及分段 CTC 的 `Recording`、`Segment`、`CtcRound`、`CtcPublication`、`run_ctc_batch`、`ctc_loss_and_grad`、`split_frames`、`segments_for_recording`、`CtcRoundRejected`。
 
 ## 生产工作流
 
@@ -60,6 +60,14 @@
 可通过 `python3 -B example.py rounding_agreement` 执行。误差超容差的归约结果不会发布。
 边界与不变量。算法顺序导致浮点结果变化必须能观察。允许误差需兼顾字段尺度与消去。
 
+### 分段录音 CTC 轮次
+
+可通过 `python3 -B example.py ctc_segmented` 执行（别名 `ctc`、`segmented_ctc`、`segment_ctc`、`ctc_round`、`distributed_ctc`）。多条录音各给有效帧总数，每条录音的帧域切成连续片段，每端对同一录音至多保管一段；全批取各录音等权 CTC 负对数似然，各端按录音标识与原帧位置取得损失对归一化前类别分数的梯度。
+边界与不变量。片段边界、工作端归属或提交到达次序变化后，损失与逐帧梯度必须与整段录音 CTC 一致（对拍 `ctc_loss_and_grad`，并由 `tests/test_ctc_segmented.py` 的穷举帧路径神谕与有限差分守护）。
+通信与隐私。跨端消息只携带宽度 `2L+1` 的 CTC 边界行与标量似然；转写和参与端固定时，消息宽度与条数不随有效帧数增长（T=10 与 T=100 计费字节相同）。原始分数与逐帧梯度留在所属端，只按 worker 分束返回。
+发布边界。缺头/缺尾、空洞、重叠、未知录音、同端多段、词表不一致、空转写或帧数不足以形成对齐的轮次抛出 `CtcRoundRejected`（携带可定位问题），不发布结果、不递增 revision、保留 `latest`。
+API 细节见 [CTC_SPEC.md](CTC_SPEC.md)。
+
 ## 源码职责
 
 - `reducecompass/__init__.py`。公开 API 导出。
@@ -93,7 +101,15 @@
 - `reducecompass/weights.py`。实现 scale_contribution、merge_values。
 - `reducecompass/wire.py`。实现 Wire。
 - `reducecompass/workload.py`。实现 WorkloadChoice、compare_workloads。
+- `reducecompass/ctc.py`。实现 CTC 数学核心：log-softmax、展开目标序列、`CtcGraph` 逐帧前向/反向 DP、后验梯度、`ctc_loss_and_grad`/`ctc_nll`/`ctc_gradients` 整段参考。
+- `reducecompass/ctc_round.py`。实现 Recording、Segment、FrameRange、split_frames、segments_for_recording、BoundaryMessage、CtcTrace、CtcPublication、RoundProblem、CtcRoundRejected、run_ctc_batch、CtcRound（提交/幂等/冲突/发布门控）与边界波协议和通信计费。
+- `reducecompass/distributed_ctc.py`、`reducecompass/ctc_distributed.py`。分段 CTC 公开 API 的描述性别名再导出。
+- `/workspace/ctc.py`、`/workspace/ctc_round.py`。仓库根的顶层导入 shim。
+- `tests/test_ctc_segmented.py`。穷举神谕、有限差分、分段不变量、通信不随帧增长、发布门控与别名导入测试。
 
 ## 验证边界
 
 编译检查和十条生产工作流基于公开 API。工作流内的有限输入和断言用于本地复现。
+
+新增分段 CTC 能力的验证命令：`python3 -B example.py ctc_segmented` 与
+`python3 -B -m unittest discover -s tests -v`（23 个测试）。
