@@ -29,6 +29,8 @@ python3 -B example.py weighted
 | `round_publication` | 轮次提交与发布 | 只有完整的轮次才发布一致结果 |
 | `conflicting_retry` | 消息重试 | 相同重试幂等且冲突重试被拒绝 |
 | `rounding_agreement` | 浮点一致性保护 | 误差超容差的归约结果不会发布 |
+| `sharding_invariant_batch_norm` | 分片一致批归一化 | 本地输出/梯度与全批统计不随分片变化，通信量不随总行数增长 |
+| `running_batch_statistics` | 滑动统计提交 | 每轮反向成功提交后只更新一次滑动统计 |
 
 执行和链路计时均为单进程模拟。数据来自人工构造的 rank 输入，支持环形、递归加倍与树形规约。链路时间以模拟配置为准。
 

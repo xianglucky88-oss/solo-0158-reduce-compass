@@ -47,6 +47,14 @@
     {
       "workflow_id": "rounding_agreement",
       "command": "python3 -B example.py rounding_agreement"
+    },
+    {
+      "workflow_id": "sharding_invariant_batch_norm",
+      "command": "python3 -B example.py sharding_invariant_batch_norm"
+    },
+    {
+      "workflow_id": "running_batch_statistics",
+      "command": "python3 -B example.py running_batch_statistics"
     }
   ]
 }

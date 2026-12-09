@@ -24,6 +24,13 @@
       ]
     },
     {
+      "id": "batchnorm",
+      "responsibility": "实现 BatchNormShard、BatchStats、batch_norm、batch_norm_reference、BatchNormRounds、RunningStatistics",
+      "paths": [
+        "reducecompass/batchnorm.py"
+      ]
+    },
+    {
       "id": "contribution",
       "responsibility": "实现 Contribution、contribution",
       "paths": [
@@ -411,6 +418,42 @@
       "failure": "算法顺序导致浮点结果变化必须能观察",
       "tension": "允许误差需兼顾字段尺度与消去",
       "verification": "python3 -B example.py rounding_agreement"
+    },
+    {
+      "id": "sharding_invariant_batch_norm",
+      "name": "分片一致批归一化",
+      "entry": "batch_norm, batch_norm_reference, BatchNormShard, Topology",
+      "module_ids": [
+        "batchnorm",
+        "payloads",
+        "execution",
+        "comparison"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "各端本地输出、输入梯度与全批缩放/偏置梯度同集中批归一化一致"
+      ],
+      "success": "本地输出与梯度同集中批归一化一致，换分片方式结果不变",
+      "failure": "同一批激活换一种分片方式时，本地有效行归一化的结果就会变",
+      "tension": "逐行数据留在原端，通道数与参与端数固定时通信量不随总行数增长",
+      "verification": "python3 -B example.py sharding_invariant_batch_norm"
+    },
+    {
+      "id": "running_batch_statistics",
+      "name": "滑动统计提交",
+      "entry": "BatchNormRounds, BatchNormConfig, RunningStatistics, Topology",
+      "module_ids": [
+        "batchnorm",
+        "rounds"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "推理用的滑动统计按配置接收本批统计"
+      ],
+      "success": "每轮反向成功提交后只计入一次滑动统计",
+      "failure": "失败或冲突的轮次不得更新统计",
+      "tension": "首次提交初始化统计，其后按动量滑动",
+      "verification": "python3 -B example.py running_batch_statistics"
     }
   ],
   "complexity": {
@@ -424,7 +467,9 @@
       "时延最小的算法可能使用更高流量",
       "完成通信不等于匹配当前版本",
       "幂等身份仍依赖轮次与载荷内容",
-      "允许误差需兼顾字段尺度与消去"
+      "允许误差需兼顾字段尺度与消去",
+      "换分片方式不改变批归一化结果与全批统计",
+      "推理滑动统计每轮只计入一次"
     ]
   }
 }

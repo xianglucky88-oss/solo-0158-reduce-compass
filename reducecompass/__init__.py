@@ -1,4 +1,7 @@
 """Deterministic gradient collective reference and network-cost simulator."""
+from .batchnorm import (BatchNormConfig, BatchNormReference, BatchNormResult, BatchNormRounds,
+                       BatchNormShard, BatchStats, RunningStatistics, batch_norm,
+                       batch_norm_reference, batch_statistics)
 from .chunks import split_chunks
 from .contribution import contribution
 from .execution import reduce

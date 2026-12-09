@@ -6,7 +6,7 @@
 
 执行和链路计时均为单进程模拟。数据来自人工构造的 rank 输入，支持环形、递归加倍与树形规约。链路时间以模拟配置为准。
 
-公开入口为 `split_chunks`、`contribution`、`reduce`、`Field`、`hot_links`、`Link`、`plan_for`、`Rounds`、`Schema`、`rank_plans`、`simulate`、`Topology`、`Wire`、`compare_workloads`。
+公开入口为 `split_chunks`、`contribution`、`reduce`、`Field`、`hot_links`、`Link`、`plan_for`、`Rounds`、`Schema`、`rank_plans`、`simulate`、`Topology`、`Wire`、`compare_workloads`。批归一化入口为 `BatchNormShard`、`BatchStats`、`BatchNormConfig`、`batch_norm`、`batch_norm_reference`、`batch_statistics`、`BatchNormRounds`、`RunningStatistics`。
 
 ## 生产工作流
 
@@ -60,11 +60,22 @@
 可通过 `python3 -B example.py rounding_agreement` 执行。误差超容差的归约结果不会发布。
 边界与不变量。算法顺序导致浮点结果变化必须能观察。允许误差需兼顾字段尺度与消去。
 
+### 分片一致批归一化
+
+可通过 `python3 -B example.py sharding_invariant_batch_norm` 执行。各端本地输出、输入梯度与全批缩放/偏置梯度同集中批归一化一致。
+边界与不变量。同一批激活换一种分片方式时，训练方差以全批有效行的总体方差为准，结果不变。逐行数据留在原端，通道数与参与端数固定时通信量不随总行数增长。补齐行不计入统计。
+
+### 滑动统计提交
+
+可通过 `python3 -B example.py running_batch_statistics` 执行。推理用滑动统计按配置接收本批统计。
+边界与不变量。每轮反向成功提交后只计入一次，失败或重试的轮次不更新统计。首次提交初始化统计，其后按动量滑动。
+
 ## 源码职责
 
 - `reducecompass/__init__.py`。公开 API 导出。
 - `reducecompass/chunks.py`。实现 Chunk、split_chunks。
 - `reducecompass/comparison.py`。实现 Agreement、compare。
+- `reducecompass/batchnorm.py`。实现 BatchNormShard、BatchStats、batch_norm、batch_norm_reference、BatchNormRounds、RunningStatistics。
 - `reducecompass/contribution.py`。实现 Contribution、contribution。
 - `reducecompass/doubling.py`。实现 doubling_phases。
 - `reducecompass/execution.py`。实现 reduce。
@@ -96,4 +107,4 @@
 
 ## 验证边界
 
-编译检查和十条生产工作流基于公开 API。工作流内的有限输入和断言用于本地复现。
+编译检查和十二条生产工作流基于公开 API。工作流内的有限输入和断言用于本地复现。

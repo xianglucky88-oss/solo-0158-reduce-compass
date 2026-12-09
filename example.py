@@ -3,8 +3,10 @@ from math import isclose
 import json
 import sys
 
-from reducecompass import (Field, Link, Rounds, Schema, Topology, compare_workloads, contribution,
-                           hot_links, plan_for, rank_plans, reduce, simulate, split_chunks)
+from reducecompass import (BatchNormConfig, BatchNormRounds, BatchNormShard, Field, Link, Rounds,
+                          Schema, Topology, batch_norm, batch_norm_reference, batch_statistics,
+                          compare_workloads, contribution, hot_links, plan_for, rank_plans, reduce,
+                          simulate, split_chunks)
 
 
 def fixture(ranks=4, width=5, revision=4):
@@ -131,8 +133,61 @@ def rounding_agreement():
     return result.agreement.max_absolute_error
 
 
+def sharding_invariant_batch_norm():
+    rows = [[1.0, 2.0], [3.0, 4.0], [5.0, 6.0], [7.0, 8.0], [9.0, 10.0], [11.0, 12.0]]
+    gradients = [[0.1 * (i + 1), -0.2 * (i + 1)] for i in range(len(rows))]
+    layouts = [(2, 1), (1, 4), (0, 3), (3, 0)]
+    shards, cursor = [], 0
+    for rank, (examples, padding) in enumerate(layouts):
+        activations = tuple(rows[cursor:cursor + examples]) + tuple([[99.0, 99.0]] * padding)
+        output_gradients = tuple(gradients[cursor:cursor + examples]) + tuple([[99.0, 99.0]] * padding)
+        shards.append(BatchNormShard(rank, examples, activations, output_gradients))
+        cursor += examples
+    topology = Topology.mesh(4)
+    result = batch_norm(shards, [1.0, 2.0], [0.5, -0.5], topology, algorithm='ring', revision=0)
+    reference = batch_norm_reference(shards, [1.0, 2.0], [0.5, -0.5])
+    assert result.agreement.within_tolerance
+
+    def close(left, right):
+        return all(isclose(a, b, abs_tol=1e-12) for a, b in zip(left, right, strict=True))
+
+    assert close(result.stats.mean, reference.stats.mean)
+    assert close(result.stats.variance, reference.stats.variance)
+    assert close(result.scale_gradients, reference.scale_gradients)
+    assert close(result.bias_gradients, reference.bias_gradients)
+    for rank in range(4):
+        assert close(tuple(value for row in result.output(rank) for value in row),
+                     tuple(value for row in reference.outputs[rank] for value in row))
+        assert close(tuple(value for row in result.input_gradient(rank) for value in row),
+                     tuple(value for row in reference.input_gradients[rank] for value in row))
+    assert result.stats.variance[0] == 35 / 3
+    few = [BatchNormShard(rank, 1, ([float(rank), 1.0],)) for rank in range(4)]
+    many = [BatchNormShard(rank, 5, tuple([float(rank + row), 1.0] for row in range(5))) for rank in range(4)]
+    assert (batch_norm(few, [1.0, 1.0], [0.0, 0.0], topology).communication_bytes
+            == batch_norm(many, [1.0, 1.0], [0.0, 0.0], topology).communication_bytes)
+    return {'variance': result.stats.variance, 'communication_bytes': result.communication_bytes,
+            'max_absolute_error': result.agreement.max_absolute_error}
+
+
+def running_batch_statistics():
+    topology = Topology.mesh(4)
+    rounds = BatchNormRounds(topology, BatchNormConfig(2, momentum=0.5), [1.0, 1.0], [0.0, 0.0])
+    for step in range(2):
+        for rank in range(4):
+            rounds.submit(BatchNormShard(rank, 2, ((step + rank, step + rank + 1.0), (step + rank + 2.0, step + rank + 3.0)),
+                                         ((0.1, 0.2), (0.3, 0.4))))
+        rounds.commit()
+    assert rounds.revision == 2 and rounds.running.tracked == 2
+    assert rounds.running.applied_revision == 1
+    return {'revision': rounds.revision, 'tracked': rounds.running.tracked,
+            'running_mean': rounds.running.mean}
+
+
 WORKFLOWS = {work.__name__: work for work in (weighted, uneven_chunks, doubling, non_power_tree,
-    disconnected, routed_trace, load_plan, round_publication, conflicting_retry, rounding_agreement)}
+    disconnected, routed_trace, load_plan, round_publication, conflicting_retry, rounding_agreement,
+    sharding_invariant_batch_norm, running_batch_statistics)}
+
+
 
 if __name__ == '__main__':
     selected = sys.argv[1:] or WORKFLOWS
