@@ -4,7 +4,8 @@ import json
 import sys
 
 from reducecompass import (Field, Link, Rounds, Schema, Topology, compare_workloads, contribution,
-                           hot_links, plan_for, rank_plans, reduce, simulate, split_chunks)
+                           field_contribution, hot_links, plan_for, rank_plans, reduce,
+                           reduce_fields, simulate, split_chunks, FieldPart)
 
 
 def fixture(ranks=4, width=5, revision=4):
@@ -131,9 +132,112 @@ def rounding_agreement():
     return result.agreement.max_absolute_error
 
 
+    result = rounds.publish(algorithm='tree', atol=2, rtol=0)
+    assert result.agreement.within_tolerance
+    return result.agreement.max_absolute_error
+
+
+def sparse_fields():
+    """Partial field contributions with per-field effective sample counts."""
+    schema = Schema((Field('task_a', 2), Field('task_b', 1), Field('quiet', 1)))
+    topology = Topology.mesh(4)
+    revision = 7
+    items = [
+        field_contribution(schema, 0, revision, 2, {'task_a': [1.0, 2.0]}),
+        field_contribution(schema, 1, revision, 4, {'task_a': [3.0, 4.0],
+                                                    'task_b': FieldPart([5.0], 2)}),
+        field_contribution(schema, 2, revision, 1, {'task_b': FieldPart([-5.0], 2)}),
+        # Pure forwarding end: submits no field but still joins every phase.
+        field_contribution(schema, 3, revision, 0, {}),
+    ]
+    result = reduce_fields(items, topology, revision)
+    task_a, task_b, quiet = result.fields['task_a'], result.fields['task_b'], result.fields['quiet']
+    # Each field is averaged over its own effective sample count.
+    assert task_a.examples == 6
+    assert isclose(task_a.values[0], 14 / 6) and isclose(task_a.values[1], 20 / 6)
+    assert task_b.examples == 4 and task_b.values == (0.0,) and task_b.contributors == (1, 2)
+    # A field nobody contributed is distinct from a field whose mean cancels to zero.
+    assert quiet.absent and quiet.values is None and quiet.examples == 0 and quiet.contributors == ()
+    assert task_b.contributed and task_b.values is not None
+    # Every rank, including the pure forwarding rank, sees the same round result.
+    assert all(result.rank_outputs[rank] == result.reports for rank in range(4))
+    assert result.tensors(3)['quiet'] is None and result.tensors(3)['task_b'] == (0.0,)
+    # Absent-field placeholders are dropped: width-1 chunks carry 16B header + 8B/entry.
+    counts = [transit.byte_count for phase in result.trace.phases for transit in phase.transits]
+    assert counts.count(16) == 6 and sum(counts) == result.trace.bytes_on_links == 528
+    assert any(transit.sender == 3 for phase in result.trace.phases for transit in phase.transits)
+    # The same scenario is publishable through the round tracker.
+    rounds = Rounds(topology, schema, revision=revision)
+    for item in items:
+        rounds.submit(item)
+    published = rounds.publish()
+    assert rounds.revision == revision + 1 and rounds.latest is published
+    assert published.empty is False and published.fields['quiet'].values is None
+    return {
+        'task_a': {'examples': task_a.examples, 'mean': list(task_a.values)},
+        'task_b': {'examples': task_b.examples, 'mean': list(task_b.values)},
+        'quiet': {'examples': 0, 'mean': None, 'status': 'absent'},
+        'sparse_bytes': result.trace.bytes_on_links,
+        'published_revision': rounds.revision,
+    }
+
+
+def empty_round():
+    """A round with no field contribution anywhere is still published and visible."""
+    schema = Schema((Field('head', 1), Field('tail', 2)))
+    topology = Topology.mesh(3)
+    revision = 3
+    items = [field_contribution(schema, rank, revision, 0, {}) for rank in range(3)]
+    result = reduce_fields(items, topology, revision, algorithm='tree')
+    assert result.empty and result.updated is False
+    assert all(report.absent and report.values is None and report.examples == 0
+               for report in result.reports)
+    assert result.agreement.within_tolerance and len(result.trace.phases) == 4
+    counts = [transit.byte_count for phase in result.trace.phases for transit in phase.transits]
+    assert counts == [16] * 4 and result.trace.bytes_on_links == 64
+    rounds = Rounds(topology, schema, revision=revision)
+    for item in items:
+        rounds.submit(item)
+    published = rounds.publish()
+    assert rounds.revision == revision + 1 and rounds.latest is published and published.empty
+    return {'status': 'empty_published', 'phases': len(result.trace.phases),
+            'bytes': result.trace.bytes_on_links, 'revision': rounds.revision}
+
+
 WORKFLOWS = {work.__name__: work for work in (weighted, uneven_chunks, doubling, non_power_tree,
-    disconnected, routed_trace, load_plan, round_publication, conflicting_retry, rounding_agreement)}
+    disconnected, routed_trace, load_plan, round_publication, conflicting_retry, rounding_agreement,
+    sparse_fields, empty_round)}
+
+# Alternative identifiers for the partial-field scenario.
+partial_fields = sparse_fields
+sparse_round = sparse_fields
+field_samples = sparse_fields
+field_sparse = sparse_fields
+sparse = sparse_fields
+partial_contributions = sparse_fields
+multi_task_fields = sparse_fields
+empty = empty_round
+empty_update = empty_round
+no_update_round = empty_round
+
+WORKFLOW_ALIASES = {
+    'partial_fields': 'sparse_fields',
+    'sparse_round': 'sparse_fields',
+    'field_samples': 'sparse_fields',
+    'sparse_only': 'sparse_fields',
+    'field_sparse': 'sparse_fields',
+    'sparse': 'sparse_fields',
+    'partial_contributions': 'sparse_fields',
+    'multi_task_fields': 'sparse_fields',
+    'empty': 'empty_round',
+    'empty_update': 'empty_round',
+    'no_update_round': 'empty_round',
+}
 
 if __name__ == '__main__':
-    selected = sys.argv[1:] or WORKFLOWS
-    print(json.dumps({name: WORKFLOWS[name]() for name in selected}, allow_nan=False))
+    selected = sys.argv[1:] or list(WORKFLOWS)
+    payload = {}
+    for name in selected:
+        canonical = WORKFLOW_ALIASES.get(name, name)
+        payload[name] = WORKFLOWS[canonical]()
+    print(json.dumps(payload, allow_nan=False))

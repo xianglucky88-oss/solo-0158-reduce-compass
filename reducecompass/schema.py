@@ -15,3 +15,18 @@ class Schema:
     @property
     def width(self):
         return sum(field.width for field in self.fields)
+
+    def field(self, name):
+        for field in self.fields:
+            if field.name == name:
+                return field
+        raise KeyError(f'unknown field {name!r} in schema')
+
+    def offsets(self):
+        """Return ``{field name: (start, stop, Field)}`` flat-layout ranges."""
+        layout = {}
+        cursor = 0
+        for field in self.fields:
+            layout[field.name] = (cursor, cursor + field.width, field)
+            cursor += field.width
+        return layout

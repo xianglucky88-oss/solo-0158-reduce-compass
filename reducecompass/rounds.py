@@ -1,4 +1,6 @@
 from .execution import reduce
+from .selection import rank_plans
+from .wire import Wire
 
 
 class Rounds:
@@ -35,7 +37,10 @@ class Rounds:
     def publish(self, **options):
         if self.missing:
             raise ValueError('round is incomplete')
-        result = reduce(self._pending.values(), self._topology, self._revision, **options)
+        # ``reduce`` keeps the dense Contribution path and dispatches
+        # FieldContribution rounds (including all-empty forwarding rounds)
+        # to the per-field weighted reduction.
+        result = reduce(tuple(self._pending.values()), self._topology, self._revision, **options)
         if not result.agreement.within_tolerance:
             raise ArithmeticError('collective exceeds numerical tolerance')
         self._latest = result

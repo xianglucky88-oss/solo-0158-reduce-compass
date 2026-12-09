@@ -1,4 +1,5 @@
 from .comparison import compare
+from .contribution import FieldContribution
 from .membership import ordered_contributions
 from .payloads import begin_packets, complete_packets
 from .plan import plan_for
@@ -10,7 +11,13 @@ from .wire import Wire
 
 
 def reduce(contributions, topology, revision, *, algorithm='ring', wire=Wire(), atol=1e-12, rtol=1e-10):
-    ordered = ordered_contributions(contributions, topology.ranks, revision)
+    items = tuple(contributions)
+    if any(isinstance(item, FieldContribution) for item in items):
+        # Partial-field inputs use the per-field weighted reduction path.
+        from .sparse import reduce_fields
+        return reduce_fields(items, topology, revision, algorithm=algorithm,
+                             wire=wire, atol=atol, rtol=rtol)
+    ordered = ordered_contributions(items, topology.ranks, revision)
     schema = ordered[0].schema
     plan = plan_for(algorithm, topology.ranks, schema.width)
     trace = simulate(plan, topology, wire=wire)
