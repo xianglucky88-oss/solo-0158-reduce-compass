@@ -13,13 +13,6 @@ python3 -B example.py
 python3 -B example.py weighted
 ```
 
-容器可用同一版本 Python 执行相同样例。
-
-```sh
-docker build -t reduce-compass:local .
-docker run --rm reduce-compass:local
-```
-
 应用可以从 `reducecompass` 导入公开 API。`example.py` 展示输入对象的构建与输出解释，结果以 JSON 打印。
 
 ## 可运行工作流
