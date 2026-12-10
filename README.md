@@ -29,7 +29,10 @@ python3 -B example.py weighted
 | `round_publication` | 轮次提交与发布 | 只有完整的轮次才发布一致结果 |
 | `conflicting_retry` | 消息重试 | 相同重试幂等且冲突重试被拒绝 |
 | `rounding_agreement` | 浮点一致性保护 | 误差超容差的归约结果不会发布 |
+| `damped_direction` | 带阻尼线性层方向 | 带阻尼 K-FAC 曲率作用得到同批加权平均梯度 |
+| `direction_publication` | 方向轮次发布 | 只有完整轮次才发布一致方向 |
+| `direction_communication` | 方向通信恒定性 | 行数据留原端，通信量不随行数增长 |
 
-执行和链路计时均为单进程模拟。数据来自人工构造的 rank 输入，支持环形、递归加倍与树形规约。链路时间以模拟配置为准。
+执行和链路计时均为单进程模拟。数据来自人工构造的 rank 输入，支持环形、递归加倍与树形规约。链路时间以模拟配置为准。线性层的带阻尼更新方向由两路信号的加权全批二阶矩集中构成曲率，统一对角阻尼后求解并广播。
 
 模块职责与接口见 [PROJECT_SPEC.md](PROJECT_SPEC.md)。

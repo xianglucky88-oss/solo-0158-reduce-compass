@@ -3,8 +3,10 @@ from math import isclose
 import json
 import sys
 
-from reducecompass import (Field, Link, Rounds, Schema, Topology, compare_workloads, contribution,
-                           hot_links, plan_for, rank_plans, reduce, simulate, split_chunks)
+from reducecompass import (DirectionRounds, Field, LinearShape, Link, Rounds, Schema, Topology,
+                           compare_workloads, contribution, direction_for, hot_links, linear_contribution,
+                           linear_direction, plan_direction, plan_for, rank_plans, reduce, simulate,
+                           split_chunks)
 
 
 def fixture(ranks=4, width=5, revision=4):
@@ -131,8 +133,89 @@ def rounding_agreement():
     return result.agreement.max_absolute_error
 
 
+def linear_fixture(ranks=4, revision=2, inputs=3, outputs=2, samples=2, scale=1.0):
+    shape = LinearShape(inputs, outputs)
+    items = []
+    for rank in range(ranks):
+        activations, backwards = {}, {}
+        for sample in range(samples):
+            identity = f'sample-{sample}'
+            activations[identity] = [scale * (1.0 + rank + 0.25 * sample + 0.1 * i) for i in range(inputs)]
+            backwards[identity] = [scale * (0.5 * rank - 0.2 * sample + 0.3 * o) for o in range(outputs)]
+        # The backward rows deliberately arrive in the opposite order from the
+        # activation rows; sample identity is what keeps the two streams paired.
+        items.append(linear_contribution(shape, rank, revision, activations,
+                                         list(reversed(backwards.items())))
+        )
+    return shape, items
+
+
+def damped_direction():
+    shape, items = linear_fixture()
+    topology = Topology.mesh(4)
+    rounds = DirectionRounds(topology, shape, revision=2, damping=0.4)
+    for item in items:
+        rounds.submit(item)
+    direction = rounds.publish()
+    assert direction.agreement.within_tolerance
+    assert all(direction.rank_outputs[0] == copy for copy in direction.rank_outputs)
+    assert direction.residual < 1e-9, direction.residual
+    assert len(direction.values) == shape.inputs * shape.outputs
+    # An undamped solve and a damped one are not the same direction.
+    _, _, undamped = linear_direction(tuple(sorted(items, key=lambda item: item.rank)), 0.0)
+    assert any(abs(a - b) > 1e-6 for a, b in zip(direction.values, undamped))
+    return {'damping': direction.damping, 'residual': direction.residual,
+            'rows': [list(row) for row in direction.matrix()]}
+
+
+def direction_publication():
+    shape, items = linear_fixture()
+    rounds = DirectionRounds(Topology.mesh(4), shape, revision=2, damping=0.1)
+    for item in items[1:]:
+        rounds.submit(item)
+    try:
+        rounds.publish()
+    except ValueError:
+        assert rounds.missing == (0,) and rounds.latest is None
+    else:
+        raise AssertionError('an incomplete direction round published')
+    rounds.submit(items[0])
+    rounds.submit(items[0])
+    published = rounds.publish()
+    assert rounds.revision == 3 and published.revision == 2 and rounds.latest is published
+    conflicting = linear_contribution(shape, 0, 2, {'sample-0': [1.0, 2.0, 3.0]},
+                                      {'sample-0': [4.0, 5.0]})
+    rounds2 = DirectionRounds(Topology.mesh(4), shape, revision=2, damping=0.1)
+    rounds2.submit(items[0])
+    try:
+        rounds2.submit(conflicting)
+    except ValueError:
+        assert rounds2.missing == (1, 2, 3)
+    else:
+        raise AssertionError('a conflicting signal row replaced the first submission')
+    return {'revision': rounds.revision, 'missing': list(rounds2.missing)}
+
+
+def direction_communication():
+    shape = LinearShape(3, 2)
+    sizes = []
+    for samples in (1, 3, 17):
+        _, items = linear_fixture(samples=samples)
+        direction = direction_for(items, Topology.mesh(4), 2, 0.2)
+        sizes.append(direction.trace.bytes_on_links)
+    assert len(set(sizes)) == 1, sizes
+    shape2, items2 = linear_fixture(inputs=5, outputs=2)
+    factors, _, _ = linear_direction(tuple(sorted(items2, key=lambda item: item.rank)), 0.2)
+    assert factors.extra_memory == shape2.inputs ** 2 + shape2.outputs ** 2
+    plan = plan_direction(4, shape)
+    names = [phase.name for phase in plan.phases]
+    assert names[0].startswith('gather') and names[-1].startswith('publish')
+    return {'constant_bytes': sizes, 'extra_memory': factors.extra_memory, 'phases': names}
+
+
 WORKFLOWS = {work.__name__: work for work in (weighted, uneven_chunks, doubling, non_power_tree,
-    disconnected, routed_trace, load_plan, round_publication, conflicting_retry, rounding_agreement)}
+    disconnected, routed_trace, load_plan, round_publication, conflicting_retry, rounding_agreement,
+    damped_direction, direction_publication, direction_communication)}
 
 if __name__ == '__main__':
     selected = sys.argv[1:] or WORKFLOWS

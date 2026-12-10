@@ -47,6 +47,18 @@
     {
       "workflow_id": "rounding_agreement",
       "command": "python3 -B example.py rounding_agreement"
+    },
+    {
+      "workflow_id": "damped_direction",
+      "command": "python3 -B example.py damped_direction"
+    },
+    {
+      "workflow_id": "direction_publication",
+      "command": "python3 -B example.py direction_publication"
+    },
+    {
+      "workflow_id": "direction_communication",
+      "command": "python3 -B example.py direction_communication"
     }
   ]
 }

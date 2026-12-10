@@ -31,6 +31,20 @@
       ]
     },
     {
+      "id": "curvature",
+      "responsibility": "实现 CurvatureFactors、curvature_factors、damped_update_direction、local_statistics",
+      "paths": [
+        "reducecompass/curvature.py"
+      ]
+    },
+    {
+      "id": "direction",
+      "responsibility": "实现 Direction、DirectionRounds、direction_for、plan_direction、execute_direction",
+      "paths": [
+        "reducecompass/direction.py"
+      ]
+    },
+    {
       "id": "doubling",
       "responsibility": "实现 doubling_phases",
       "paths": [
@@ -63,6 +77,20 @@
       "responsibility": "实现 hot_links",
       "paths": [
         "reducecompass/hot_links.py"
+      ]
+    },
+    {
+      "id": "linalg",
+      "responsibility": "实现 symmetric_eigen、product、transpose",
+      "paths": [
+        "reducecompass/linalg.py"
+      ]
+    },
+    {
+      "id": "linear",
+      "responsibility": "实现 LinearShape、Signal、LinearContribution、linear_contribution、ordered_linear_contributions",
+      "paths": [
+        "reducecompass/linear.py"
       ]
     },
     {
@@ -411,6 +439,63 @@
       "failure": "算法顺序导致浮点结果变化必须能观察",
       "tension": "允许误差需兼顾字段尺度与消去",
       "verification": "python3 -B example.py rounding_agreement"
+    },
+    {
+      "id": "damped_direction",
+      "name": "带阻尼线性层方向",
+      "entry": "DirectionRounds, direction_for, linear_contribution, Topology",
+      "module_ids": [
+        "linear",
+        "curvature",
+        "linalg",
+        "direction"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "两路信号的全批未中心化二阶矩与统一阻尼作用"
+      ],
+      "success": "带阻尼曲率作用在方向上得到同批加权平均梯度",
+      "failure": "无阻尼解与带阻尼解不同",
+      "tension": "整体曲率每个对角元素加同一阻尼",
+      "verification": "python3 -B example.py damped_direction"
+    },
+    {
+      "id": "direction_publication",
+      "name": "方向轮次发布",
+      "entry": "DirectionRounds, direction_for, Topology",
+      "module_ids": [
+        "direction",
+        "linear",
+        "curvature",
+        "comparison"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "只有完整轮次才发布一致方向"
+      ],
+      "success": "只有完整轮次才发布一致方向",
+      "failure": "少 rank 时拒绝发布",
+      "tension": "完成通信不等于发布新方向",
+      "verification": "python3 -B example.py direction_publication"
+    },
+    {
+      "id": "direction_communication",
+      "name": "方向通信恒定性",
+      "entry": "direction_for, plan_direction, linear_direction, Topology",
+      "module_ids": [
+        "direction",
+        "curvature",
+        "linear",
+        "wire"
+      ],
+      "steps": [
+        "验证并绑定工作流输入与配置",
+        "行数据留在原端且通信量不随行数增长"
+      ],
+      "success": "固定宽度与端数时字节恒定",
+      "failure": "曲率内存超出宽度平方和",
+      "tension": "收集与发布是两个阶段",
+      "verification": "python3 -B example.py direction_communication"
     }
   ],
   "complexity": {
@@ -424,7 +509,10 @@
       "时延最小的算法可能使用更高流量",
       "完成通信不等于匹配当前版本",
       "幂等身份仍依赖轮次与载荷内容",
-      "允许误差需兼顾字段尺度与消去"
+      "允许误差需兼顾字段尺度与消去",
+      "整体曲率每个对角元素加同一阻尼",
+      "激活与反向重排后按有效样本身份配对",
+      "完成通信不等于发布新方向"
     ]
   }
 }

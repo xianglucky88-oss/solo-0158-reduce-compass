@@ -60,17 +60,36 @@
 可通过 `python3 -B example.py rounding_agreement` 执行。误差超容差的归约结果不会发布。
 边界与不变量。算法顺序导致浮点结果变化必须能观察。允许误差需兼顾字段尺度与消去。
 
+### 带阻尼线性层方向
+
+可通过 `python3 -B example.py damped_direction` 执行。两路信号各自的全批未中心化二阶矩构成加权 K-FAC 曲率，整体曲率每个对角元素加同一阻尼，作用在更新方向上得到同批损失的加权平均梯度。
+边界与不变量。激活与反向重排后仍按有效样本身份配对。阻尼必须为有限正数。无阻尼解与带阻尼解不同。
+
+### 方向轮次发布
+
+可通过 `python3 -B example.py direction_publication` 执行。只有完整轮次才在同一版本发布方向。
+边界与不变量。缺 rank 时拒绝发布。相同重试幂等，冲突信号行被拒绝。通信的完成不等于新方向的发布。
+
+### 方向通信恒定性
+
+可通过 `python3 -B example.py direction_communication` 执行。行数据留在原端，固定层宽与端数下通信量不随行数增长。
+边界与不变量。曲率额外内存按输入与输出宽度平方和增长。集中求解后才发布，收集与发布是两个阶段。
+
 ## 源码职责
 
 - `reducecompass/__init__.py`。公开 API 导出。
 - `reducecompass/chunks.py`。实现 Chunk、split_chunks。
 - `reducecompass/comparison.py`。实现 Agreement、compare。
 - `reducecompass/contribution.py`。实现 Contribution、contribution。
+- `reducecompass/curvature.py`。实现 CurvatureFactors、curvature_factors、damped_update_direction、local_statistics。
+- `reducecompass/direction.py`。实现 Direction、DirectionRounds、direction_for、plan_direction、execute_direction。
 - `reducecompass/doubling.py`。实现 doubling_phases。
 - `reducecompass/execution.py`。实现 reduce。
 - `reducecompass/field.py`。实现 Field。
 - `reducecompass/flatten.py`。实现 flatten、unflatten。
 - `reducecompass/hot_links.py`。实现 hot_links。
+- `reducecompass/linalg.py`。实现 symmetric_eigen、product、transpose。
+- `reducecompass/linear.py`。实现 LinearShape、Signal、LinearContribution、linear_contribution、ordered_linear_contributions。
 - `reducecompass/link.py`。实现 Link。
 - `reducecompass/membership.py`。实现 ordered_contributions。
 - `reducecompass/messages.py`。实现 Message、Phase。
